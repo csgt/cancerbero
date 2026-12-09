@@ -28,6 +28,12 @@ final class LegacyReader
         return $this->load()['canonMp'];
     }
 
+    /** @return array<int,string> modulopermisoid => 'modulo.permiso' for every live row whose module and permiso exist, canonical or not */
+    public function allLiveModulePermissionNames(): array
+    {
+        return $this->load()['allMpNames'];
+    }
+
     /** @return array<int,string[]> rolid => sorted unique module.permission names effective under 5.5 rules */
     public function effectiveGrants(): array
     {
@@ -111,10 +117,11 @@ final class LegacyReader
         }
         $allPerms = [];
         foreach ($this->live('authpermisos', 'permisoid') as $p) {
-            $allPerms[(int) $p->permisoid] = true;
+            $allPerms[(int) $p->permisoid] = (string) $p->nombre;
         }
 
         $canonMp = [];
+        $allMpNames = [];
         $allMp = [];
         $seenRaw = [];
         $seenCanon = [];
@@ -130,6 +137,7 @@ final class LegacyReader
 
                 continue;
             }
+            $allMpNames[$id] = $modules[$mod].'.'.$allPerms[$perm];
             $raw = $mod.'|'.$perm;
             if (isset($seenRaw[$raw])) {
                 $dupMp[] = $id;
@@ -170,6 +178,7 @@ final class LegacyReader
             'roles' => $roles,
             'canonPerms' => $canonPerms,
             'canonMp' => $canonMp,
+            'allMpNames' => $allMpNames,
             'grants' => $grants,
             'shadowedPerms' => $shadowedPerms,
             'dupMp' => $dupMp,

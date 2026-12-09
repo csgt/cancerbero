@@ -65,7 +65,7 @@ final class Converter
     /**
      * Converts authmenu into menus (parent_route/route model). Delete-then-insert.
      * Leaves and header-with-permission rows use 'module.permission'; pure headers get a
-     * unique generated 'section.<slug>' key. Rows on dead module-permissions, rows without a
+     * unique generated 'section.<slug>' key. Rows on dead (missing/soft-deleted) module-permissions (shadowed live duplicates resolve to their own name), rows without a
      * usable name, and every descendant of a skipped row are skipped (never promoted).
      * duplicate_routes lists routes shared by several menu rows (route is not unique).
      *
@@ -73,7 +73,7 @@ final class Converter
      */
     public function convertMenu(): array
     {
-        $canon = $this->legacy->canonicalModulePermissions();
+        $canon = $this->legacy->allLiveModulePermissionNames();
         $rows = [];
         foreach ($this->db->table('authmenu')->orderBy('menuid')->get() as $r) {
             $rows[(int) $r->menuid] = $r;
