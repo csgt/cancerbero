@@ -66,6 +66,13 @@ final class SectionsWriter
             }
         }
 
+        // Roots keep the menu's order (order, id as selected above); every deeper level is alphabetical by name.
+        $byName = fn ($a, $b) => $this->compareNames((string) $a->name, (string) $b->name) ?: ((int) $a->id <=> (int) $b->id);
+        foreach ($children as &$siblings) {
+            usort($siblings, $byName);
+        }
+        unset($siblings);
+
         $out = [];
         $menuModules = [];
         $seen = [];
@@ -116,7 +123,26 @@ final class SectionsWriter
         }
         sort($this->omitted, SORT_STRING);
 
-        return $this->sections = collect($out);
+        // Menu-less modules (permissions only) go last, alphabetical by name.
+        $menu = array_values(array_filter($out, fn ($s) => $s->menuPermission !== 0));
+        $noMenu = array_values(array_filter($out, fn ($s) => $s->menuPermission === 0));
+        usort($noMenu, fn ($a, $b) => $this->compareNames($a->name, $b->name) ?: strcmp($a->module, $b->module));
+
+        return $this->sections = collect(array_merge($menu, $noMenu));
+    }
+
+    /** Case- and accent-insensitive natural comparison (Spanish names: Á, Ñ, ...). */
+    private function compareNames(string $a, string $b): int
+    {
+        $key = static function (string $v): string {
+            $t = function_exists('transliterator_transliterate')
+                ? transliterator_transliterate('Any-Latin; Latin-ASCII; Lower()', $v)
+                : false;
+
+            return $t !== false && $t !== null ? $t : mb_strtolower($v);
+        };
+
+        return strnatcmp($key($a), $key($b));
     }
 
     /** @return string[] modules that cannot be expressed in Sections (no permissions, no menu entry) */
@@ -129,9 +155,22 @@ final class SectionsWriter
 
     public function render(): string
     {
+        return $this->renderSections($this->sections());
+    }
+
+    /** Renders any CsgtModule list in the Sections.php layout (root comments, menu-less last). */
+    public function renderSections(Collection $sections): string
+    {
         $q = fn (?string $s) => $s === null ? 'null' : "'".str_replace(['\\', "'"], ['\\\\', "\\'"], $s)."'";
         $lines = [];
-        foreach ($this->sections() as $s) {
+        $noMenuStarted = false;
+        foreach ($sections as $s) {
+            if ($s->menuPermission !== 0 && $s->parentModule === null) {
+                $lines[] = '            // '.mb_strtoupper(str_replace(["\r", "\n"], ' ', (string) $s->name));
+            } elseif ($s->menuPermission === 0 && ! $noMenuStarted) {
+                $noMenuStarted = true;
+                $lines[] = '            // SIN MENÚ (solo permisos)';
+            }
             $perms = '['.implode(', ', array_map($q, $s->permissions)).']';
             $mp = $s->menuPermission === 0 ? '0' : $q((string) $s->menuPermission);
             $lines[] = '            new CsgtModule('.implode(', ', [
