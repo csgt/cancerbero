@@ -173,14 +173,37 @@ final class Verifier
                     }
                 }
             }
-            if (! $isLeafRoute && $m->route !== null && ! $m->has_children) {
+            $isHeaderKey = $m->route !== null && str_starts_with((string) $m->route, 'section.');
+            if ($m->route !== null && ! $isLeafRoute && ! $isHeaderKey) {
+                $errors[] = "menu row {$m->id} '{$m->name}': leaf route '{$m->route}' is not in module_permissions";
+            }
+            if ($isHeaderKey && ! $m->has_children) {
                 $errors[] = "menu row {$m->id} '{$m->name}': header '{$m->route}' must have has_children=true";
+            }
+            $walk = [];
+            for ($c = $m; $c !== null && $c->parent_route !== null; $c = $byRoute[(string) $c->parent_route][0] ?? null) {
+                if (isset($walk[$c->id])) {
+                    $errors[] = "menu row {$m->id} '{$m->name}': parent cycle through '{$c->route}'";
+
+                    break;
+                }
+                $walk[$c->id] = true;
             }
             $p = $m->parent_route === null ? '(top)' : ($byRoute[(string) $m->parent_route][0] ?? null);
             $pi = is_string($p) ? $p : ($p === null ? '(?dangling '.$m->parent_route.')' : $actIdentity($p));
             $act[$actIdentity($m).' <- '.$pi][] = (int) $m->order;
         }
 
+        $expHeaders = 0;
+        foreach ($rows as $id => $r) {
+            if ($r->modulopermisoid === null && $isAlive($id)) {
+                $expHeaders++;
+            }
+        }
+        $actHeaders = count(array_filter($menus, fn ($m) => $m->route !== null && str_starts_with((string) $m->route, 'section.') && ! isset($mpSet[(string) $m->route])));
+        if ($actHeaders !== $expHeaders) {
+            $errors[] = "header rows: expected $expHeaders, found $actHeaders (header routed as leaf or lost)";
+        }
         if (count($menus) !== $expCount) {
             $errors[] = 'menus has '.count($menus)." rows, expected $expCount";
         }
