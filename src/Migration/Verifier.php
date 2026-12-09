@@ -173,21 +173,20 @@ final class Verifier
                     }
                 }
             }
-            $isHeaderKey = $m->route !== null && str_starts_with((string) $m->route, 'section.');
+            $isHeaderKey = $m->route !== null && ! $isLeafRoute && str_starts_with((string) $m->route, 'section.');
             if ($m->route !== null && ! $isLeafRoute && ! $isHeaderKey) {
                 $errors[] = "menu row {$m->id} '{$m->name}': leaf route '{$m->route}' is not in module_permissions";
             }
             if ($isHeaderKey && ! $m->has_children) {
                 $errors[] = "menu row {$m->id} '{$m->name}': header '{$m->route}' must have has_children=true";
             }
-            $walk = [];
+            $steps = 0;
             for ($c = $m; $c !== null && $c->parent_route !== null; $c = $byRoute[(string) $c->parent_route][0] ?? null) {
-                if (isset($walk[$c->id])) {
+                if (++$steps > count($menus) + 1) {
                     $errors[] = "menu row {$m->id} '{$m->name}': parent cycle through '{$c->route}'";
 
                     break;
                 }
-                $walk[$c->id] = true;
             }
             $p = $m->parent_route === null ? '(top)' : ($byRoute[(string) $m->parent_route][0] ?? null);
             $pi = is_string($p) ? $p : ($p === null ? '(?dangling '.$m->parent_route.')' : $actIdentity($p));
