@@ -46,7 +46,9 @@ php artisan cancerbero:migrate-schema               # for real
 3. In one transaction: converts permissions and menu, then verifies that every role has exactly the grants it effectively had under 5.5 rules, that the menu is equivalent, and that the generated `Sections` reproduce the tables (round trip). Any failure rolls back, prints why and exits 1. Rollback only needs the new tables emptied; the old tables are untouched.
 4. After commit, writes `Sections.php` and `PermissionsSeeder.php`. An existing file with different content is never overwritten: the new content goes to `<file>.new` and a warning is printed. Identical files are left alone. Then the cache is flushed (if a cache is bound).
 
-The command is idempotent: rerunning yields identical counts and writes nothing new.
+The command is idempotent: rerunning yields identical counts and writes nothing new. A rerun DELETES and re-inserts all rows of the new tables, so manual edits to them are overwritten.
+
+Notes: `--dry-run` still creates absent empty tables (DDL) and may write the `--report` JSON. The cache flush clears the WHOLE cache store, not only menu keys. Relative `--seeders-path`/`--report` are resolved against the application base path. If the files cannot be written after the commit, the command prints "Migration committed, but seeders were NOT written" and exits 1; rerun with a writable path.
 
 **What is skipped, and why** (all listed in the output)
 

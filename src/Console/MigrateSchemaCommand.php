@@ -105,7 +105,11 @@ class MigrateSchemaCommand extends Command
         $summary = $this->summary($legacy, $writer, $result);
         $this->print($summary);
         if ($path = $this->option('report')) {
-            file_put_contents($path, json_encode($summary, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            try {
+                $this->atomicWrite($this->resolvePath($path), json_encode($summary, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            } catch (Throwable $e) {
+                $this->warn('Could not write report: '.$e->getMessage());
+            }
         }
 
         if ($dry) {
@@ -114,16 +118,27 @@ class MigrateSchemaCommand extends Command
             return 0;
         }
 
-        $dir = rtrim((string) $this->option('seeders-path'), '/');
-        if (! is_dir($dir)) {
-            mkdir($dir, 0775, true);
-        }
-        $this->writeSafe("$dir/Sections.php", $writer->render());
-        $this->writeSafe("$dir/PermissionsSeeder.php", $writer->renderPermissionsSeeder());
+        try {
+            $dir = rtrim($this->resolvePath((string) $this->option('seeders-path')), '/');
+            if (! is_dir($dir) && ! @mkdir($dir, 0775, true) && ! is_dir($dir)) {
+                throw new RuntimeException("cannot create directory $dir");
+            }
+            $this->writeSafe("$dir/Sections.php", $writer->render());
+            $this->writeSafe("$dir/PermissionsSeeder.php", $writer->renderPermissionsSeeder());
+        } catch (Throwable $e) {
+            $this->error('Migration committed, but seeders were NOT written: '.$e->getMessage());
+            $this->line('The database is migrated and verified; rerun the command (idempotent) with a writable --seeders-path to generate the files.');
 
-        if ($this->laravel && $this->laravel->bound('cache')) {
-            $this->laravel->make('cache')->flush();
-            $this->line('Cache flushed.');
+            return 1;
+        }
+
+        try {
+            if ($this->laravel && $this->laravel->bound('cache')) {
+                $this->laravel->make('cache')->flush();
+                $this->line('Cache flushed.');
+            }
+        } catch (Throwable $e) {
+            $this->warn('Cache flush failed (migration unaffected): '.$e->getMessage());
         }
 
         return 0;
@@ -209,15 +224,44 @@ class MigrateSchemaCommand extends Command
         $this->info('Verification: '.$s['verification']);
     }
 
+    private function resolvePath(string $path): string
+    {
+        if ($path === '' || $path[0] === '/' || preg_match('#^[A-Za-z]:[\\\\/]#', $path)) {
+            return $path;
+        }
+
+        return function_exists('base_path') && $this->laravel && method_exists($this->laravel, 'basePath')
+            ? base_path($path)
+            : getcwd().'/'.$path;
+    }
+
+    /** Writes to a temp file in the same directory, then renames over the target. */
+    private function atomicWrite(string $path, string $content): void
+    {
+        $dir = dirname($path);
+        if (! is_dir($dir) && ! @mkdir($dir, 0775, true) && ! is_dir($dir)) {
+            throw new RuntimeException("cannot create directory $dir");
+        }
+        $tmp = $path.'.tmp'.getmypid();
+        if (@file_put_contents($tmp, $content) === false) {
+            @unlink($tmp);
+            throw new RuntimeException("cannot write $path");
+        }
+        if (! @rename($tmp, $path)) {
+            @unlink($tmp);
+            throw new RuntimeException("cannot move temp file to $path");
+        }
+    }
+
     private function writeSafe(string $path, string $content): void
     {
         if (! file_exists($path)) {
-            file_put_contents($path, $content);
+            $this->atomicWrite($path, $content);
             $this->line("Wrote $path");
         } elseif (file_get_contents($path) === $content) {
             $this->line("Unchanged $path");
         } else {
-            file_put_contents("$path.new", $content);
+            $this->atomicWrite("$path.new", $content);
             $this->warn("$path exists and differs; not overwritten. Wrote $path.new instead.");
         }
     }
