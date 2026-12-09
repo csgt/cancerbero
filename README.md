@@ -13,6 +13,58 @@ Cancerbero is a Laravel package to manage access control based on routes and a p
 
 ## Upgrade guides
 
+### 5.5 -> 8.x
+
+Converts the spanish id-keyed tables (`authmodulos`, `authpermisos`, `authroles`, `authmodulopermisos`, `authrolmodulopermisos`, `authmenu`) into the 8.x name-keyed tables (`modules`, `permissions`, `module_permissions`, `role_module_permissions`, `menus`) with one command. The old tables are never modified.
+
+**Prerequisites**
+
+- The 5.5 tables exist and hold the data (otherwise the command aborts with "5.5 tables not found").
+- The roles table (default `authroles`, key `rolid`) exists; `role_module_permissions.role_id` references it.
+- Back up the database first.
+
+**Run it**
+
+```
+php artisan cancerbero:migrate-schema --dry-run     # verify everything, roll back, write nothing
+php artisan cancerbero:migrate-schema               # for real
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--dry-run` | off | Convert and verify, then roll back. No files written, cache untouched. |
+| `--connection=` | default | Database connection to use. |
+| `--roles-table=` | `authroles` | Roles table referenced by `role_module_permissions`. |
+| `--roles-key=` | `rolid` | Primary key of the roles table. |
+| `--seeders-path=` | `database/seeders` | Where `Sections.php` and `PermissionsSeeder.php` are written. |
+| `--report=` | none | Also write the summary (counts, skipped items) as JSON. |
+
+**What it does**
+
+1. Preflight (read-only): aborts, listing the offenders, if live module names are duplicated or if names would collide in the new name-keyed tables once compared case-, accent- and trailing-space-insensitively (`modules.name`, `permissions.name`, `module_permissions.name`). Fix the legacy data and rerun.
+2. Creates any absent 8.x table. DDL is executed OUTSIDE the transaction because MySQL commits DDL implicitly; creating empty absent tables is harmless (also under `--dry-run`).
+3. In one transaction: converts permissions and menu, then verifies that every role has exactly the grants it effectively had under 5.5 rules, that the menu is equivalent, and that the generated `Sections` reproduce the tables (round trip). Any failure rolls back, prints why and exits 1. Rollback only needs the new tables emptied; the old tables are untouched.
+4. After commit, writes `Sections.php` and `PermissionsSeeder.php`. An existing file with different content is never overwritten: the new content goes to `<file>.new` and a warning is printed. Identical files are left alone. Then the cache is flushed (if a cache is bound).
+
+The command is idempotent: rerunning yields identical counts and writes nothing new.
+
+**What is skipped, and why** (all listed in the output)
+
+- Shadowed permission ids: several `authpermisos` rows with the same name; only the lowest id is kept (5.5 resolved by name).
+- Duplicate module-permissions (same module and permission) and orphan module-permissions (missing module or permission).
+- Orphan grants (missing role or module-permission), duplicate grants, and grants sitting on a non-canonical module-permission. They were not effective under 5.5.
+- Dead menu rows: rows on soft-deleted/missing module-permissions, rows without a name, and ALL their descendants (never promoted to the parent level; a WARN lists the ids).
+- Modules with no permissions and no menu entry cannot be expressed in `Sections.php` and are listed as omitted; they are still in `modules`.
+- Routes shared by several menu rows are reported (WARN); `route` is not unique.
+
+**Menu header rule.** A menu row with children is always a header and gets a generated unique `section.<slug>` route, even when it carried a module-permission in 5.5. Leaf rows use their `module.permission` name.
+
+**After the command (manual steps)**
+
+1. Switch models and call sites to the 8.x ones (`App\Models\Module`, `Permission`, `ModulePermission`, `Role`, `RoleModulePermission`; see `php artisan make:csgtcancerbero`), and update `composer.json` to `csgt/cancerbero ^8.0`.
+2. Put the generated `Sections.php` and `PermissionsSeeder.php` in `database/seeders` and use them with the 8.x seeders (`ModulesSeeder`, `ModulePermissionsSeeder`, `MenuSeeder`) so the data stays reproducible.
+3. Remove the `menu` middleware from routes if present, then deploy and review the report (skipped items, empty headers, roles with 0 grants).
+
 ### 6.x -> 7.x
 
 1. Update `composer.json` to the new versions

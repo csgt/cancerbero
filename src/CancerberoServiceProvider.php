@@ -29,6 +29,7 @@ class CancerberoServiceProvider extends ServiceProvider
     {
         $this->commands([
             Console\MakeCancerberoCommand::class,
+            Console\MigrateSchemaCommand::class,
         ]);
 
         $this->app->singleton('cancerbero', function ($app) {
