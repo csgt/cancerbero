@@ -3,6 +3,7 @@
 namespace Csgt\Cancerbero\Migration;
 
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
@@ -58,6 +59,129 @@ final class Converter
             'permissions' => count($permissions),
             'module_permissions' => count($modulePermissions),
             'role_module_permissions' => count($roleMp),
+        ];
+    }
+
+    /**
+     * Converts authmenu into menus (parent_route/route model). Delete-then-insert.
+     * Leaves and header-with-permission rows use 'module.permission'; pure headers get a
+     * unique generated 'section.<slug>' key. Rows on dead module-permissions, rows without a
+     * usable name, and every descendant of a skipped row are skipped (never promoted).
+     * duplicate_routes lists routes shared by several menu rows (route is not unique).
+     *
+     * @return array{rows:int,skipped:int[],header_keys:array<int,string>,empty_headers:int,duplicate_routes:array<string,int[]>}
+     */
+    public function convertMenu(): array
+    {
+        $canon = $this->legacy->canonicalModulePermissions();
+        $rows = [];
+        foreach ($this->db->table('authmenu')->orderBy('menuid')->get() as $r) {
+            $rows[(int) $r->menuid] = $r;
+        }
+        $children = [];
+        foreach ($rows as $id => $r) {
+            if ($r->padreid !== null) {
+                $children[(int) $r->padreid][] = $id;
+            }
+        }
+
+        foreach ($rows as $id => $r) {
+            $seen = [$id => true];
+            for ($p = $r->padreid === null ? null : (int) $r->padreid; $p !== null && isset($rows[$p]); $p = $rows[$p]->padreid === null ? null : (int) $rows[$p]->padreid) {
+                if (isset($seen[$p])) {
+                    throw new RuntimeException("Menu cycle detected at menuid $id.");
+                }
+                $seen[$p] = true;
+            }
+        }
+
+        // Skip: dead module-permission, unusable name, missing parent, or skipped ancestor.
+        $skipped = [];
+        $isSkipped = function (int $id) use (&$isSkipped, &$skipped, $rows, $canon): bool {
+            if (isset($skipped[$id])) {
+                return $skipped[$id];
+            }
+            $r = $rows[$id];
+            $bad = ($r->modulopermisoid !== null && ! isset($canon[(int) $r->modulopermisoid]))
+                || trim((string) $r->nombre) === ''
+                || ($r->padreid !== null && (! isset($rows[(int) $r->padreid]) || $isSkipped((int) $r->padreid)));
+
+            return $skipped[$id] = $bad;
+        };
+        $live = [];
+        foreach ($rows as $id => $r) {
+            if (! $isSkipped($id)) {
+                $live[] = $id;
+            }
+        }
+        $skippedIds = array_values(array_diff(array_keys($rows), $live));
+
+        // Routes.
+        $taken = [];
+        foreach ($this->db->table('modules')->pluck('name') as $n) {
+            $taken[(string) $n] = true;
+        }
+        foreach ($canon as $name) {
+            $taken[$name] = true;
+            $taken[explode('.', $name, 2)[0]] = true;
+        }
+        $route = [];
+        $headerKeys = [];
+        $emptyHeaders = 0;
+        foreach ($live as $id) {
+            $r = $rows[$id];
+            if ($r->modulopermisoid !== null) {
+                $route[$id] = $canon[(int) $r->modulopermisoid];
+            }
+        }
+        foreach ($live as $id) {
+            $r = $rows[$id];
+            if ($r->modulopermisoid !== null) {
+                continue;
+            }
+            $base = 'section.'.Str::slug((string) $r->nombre);
+            $key = $base;
+            for ($i = 2; isset($taken[$key]); $i++) {
+                $key = $base.'-'.$i;
+            }
+            $taken[$key] = true;
+            $route[$id] = $headerKeys[$id] = $key;
+            if (! array_filter($children[$id] ?? [], fn ($c) => ! $skipped[$c])) {
+                $emptyHeaders++;
+            }
+        }
+
+        $out = [];
+        $byRoute = [];
+        foreach ($live as $id) {
+            $r = $rows[$id];
+            if (mb_strlen((string) $r->nombre) > self::MAX_DESCRIPTION) {
+                throw new RuntimeException("Menu name of menuid $id exceeds ".self::MAX_DESCRIPTION.' characters.');
+            }
+            $byRoute[$route[$id]][] = $id;
+            $out[] = [
+                'parent_route' => $r->padreid === null ? null : $route[(int) $r->padreid],
+                'name' => (string) $r->nombre,
+                'order' => (int) $r->orden,
+                'route' => $route[$id],
+                'icon' => ($r->icono === null || $r->icono === '') ? null : (string) $r->icono,
+                'has_children' => $r->modulopermisoid === null || isset($children[$id]),
+                'created_at' => $this->date($r->created_at ?? null),
+                'updated_at' => $this->date($r->updated_at ?? null),
+            ];
+        }
+
+        $this->db->table('menus')->delete();
+        foreach (array_chunk($out, self::CHUNK) as $chunk) {
+            $this->db->table('menus')->insert($chunk);
+        }
+
+        return [
+            'rows' => count($out),
+            'skipped' => $skippedIds,
+            'header_keys' => $headerKeys,
+            'empty_headers' => $emptyHeaders,
+            'duplicate_routes' => array_filter($byRoute, fn ($ids) => count($ids) > 1),
         ];
     }
 
