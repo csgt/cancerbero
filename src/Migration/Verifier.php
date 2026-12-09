@@ -81,6 +81,14 @@ final class Verifier
             $rows[(int) $r->menuid] = $r;
         }
         $parentOf = fn ($r) => $r->padreid === null ? null : (int) $r->padreid;
+        // A row with children is always a header (even if it carries a module-permission).
+        $hasKids = [];
+        foreach ($rows as $r) {
+            if ($r->padreid !== null) {
+                $hasKids[(int) $r->padreid] = true;
+            }
+        }
+        $isHeaderRow = fn ($r) => $r->modulopermisoid === null || isset($hasKids[(int) $r->menuid]);
 
         $alive = [];
         $isAlive = function (int $id) use (&$isAlive, &$alive, $rows, $names, $parentOf): bool {
@@ -100,12 +108,12 @@ final class Verifier
         };
 
         $ident = [];
-        $identity = function (int $id) use (&$identity, &$ident, $rows, $names, $parentOf): string {
+        $identity = function (int $id) use (&$identity, &$ident, $rows, $names, $parentOf, $isHeaderRow): string {
             if (isset($ident[$id])) {
                 return $ident[$id];
             }
             $r = $rows[$id];
-            if ($r->modulopermisoid !== null) {
+            if (! $isHeaderRow($r)) {
                 return $ident[$id] = $names[(int) $r->modulopermisoid];
             }
             $p = $parentOf($r);
@@ -195,7 +203,7 @@ final class Verifier
 
         $expHeaders = 0;
         foreach ($rows as $id => $r) {
-            if ($r->modulopermisoid === null && $isAlive($id)) {
+            if ($isHeaderRow($r) && $isAlive($id)) {
                 $expHeaders++;
             }
         }

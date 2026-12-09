@@ -64,8 +64,8 @@ final class Converter
 
     /**
      * Converts authmenu into menus (parent_route/route model). Delete-then-insert.
-     * Leaves and header-with-permission rows use 'module.permission'; pure headers get a
-     * unique generated 'section.<slug>' key. Rows on dead (missing/soft-deleted) module-permissions (shadowed live duplicates resolve to their own name), rows without a
+     * Leaf rows (no children) use 'module.permission'; every row WITH children is a header
+     * (even if it carried a module-permission) and gets a unique generated 'section.<slug>' key. Rows on dead (missing/soft-deleted) module-permissions (shadowed live duplicates resolve to their own name), rows without a
      * usable name, and every descendant of a skipped row are skipped (never promoted).
      * duplicate_routes lists routes shared by several menu rows (route is not unique).
      *
@@ -130,13 +130,13 @@ final class Converter
         $emptyHeaders = 0;
         foreach ($live as $id) {
             $r = $rows[$id];
-            if ($r->modulopermisoid !== null) {
+            if ($r->modulopermisoid !== null && ! isset($children[$id])) {
                 $route[$id] = $canon[(int) $r->modulopermisoid];
             }
         }
         foreach ($live as $id) {
             $r = $rows[$id];
-            if ($r->modulopermisoid !== null) {
+            if (isset($route[$id])) {
                 continue;
             }
             $base = 'section.'.Str::slug((string) $r->nombre);
@@ -165,7 +165,7 @@ final class Converter
                 'order' => (int) $r->orden,
                 'route' => $route[$id],
                 'icon' => ($r->icono === null || $r->icono === '') ? null : (string) $r->icono,
-                'has_children' => $r->modulopermisoid === null || isset($children[$id]),
+                'has_children' => isset($headerKeys[$id]),
                 'created_at' => $this->date($r->created_at ?? null),
                 'updated_at' => $this->date($r->updated_at ?? null),
             ];
