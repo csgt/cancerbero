@@ -22,6 +22,7 @@ class MigrateSchemaCommand extends Command
 {
     protected $signature = 'cancerbero:migrate-schema
         {--dry-run : Run everything and verify, then roll back and write nothing}
+        {--force : Allow a rerun when role_module_permissions already has rows (wipes every edit made after cutover)}
         {--connection= : Database connection (default connection when omitted)}
         {--roles-table=authroles : Roles table referenced by role_module_permissions}
         {--roles-key=rolid : Primary key of the roles table}
@@ -33,6 +34,9 @@ class MigrateSchemaCommand extends Command
     private const LEGACY = ['authmodulos', 'authpermisos', 'authroles', 'authmodulopermisos', 'authrolmodulopermisos', 'authmenu'];
 
     private const NEW_TABLES = ['modules', 'permissions', 'module_permissions', 'role_module_permissions', 'menus'];
+
+    /** 5.5 tables whose soft-deleted rows the converter ignores (this app's 5.5 models may not have honoured deleted_at). */
+    private const SOFT_DELETE_CHECKED = ['authmodulos', 'authpermisos', 'authmodulopermisos', 'authrolmodulopermisos', 'authroles'];
 
     protected function connection(): ConnectionInterface
     {
@@ -51,6 +55,15 @@ class MigrateSchemaCommand extends Command
 
                 return 1;
             }
+        }
+
+        if (! $dry && ! $this->option('force') && $schema->hasTable('role_module_permissions')
+            && $db->table('role_module_permissions')->exists()) {
+            $this->error('role_module_permissions already has rows; nothing was changed.');
+            $this->line('A rerun deletes and re-creates modules, permissions, module_permissions, role_module_permissions and menus');
+            $this->line('from the 5.5 tables, wiping every permission/menu edit made after cutover. Use --dry-run to check, or --force to rerun anyway.');
+
+            return 1;
         }
 
         $legacy = new LegacyReader($db);
@@ -153,6 +166,12 @@ class MigrateSchemaCommand extends Command
     private function preflight(ConnectionInterface $db, LegacyReader $legacy): array
     {
         $problems = [];
+        $schema = $db->getSchemaBuilder();
+        foreach (self::SOFT_DELETE_CHECKED as $t) {
+            if ($schema->hasColumn($t, 'deleted_at') && ($n = $db->table($t)->whereNotNull('deleted_at')->count()) > 0) {
+                $problems[] = "$t has $n soft-deleted row(s) (deleted_at IS NOT NULL); the converter ignores them but 5.5 models without SoftDeletes still honoured them. Restore (deleted_at = NULL) or hard-delete them first";
+            }
+        }
         $names = [];
         foreach ($db->table('authmodulos')->whereNull('deleted_at')->orderBy('moduloid')->pluck('nombre') as $n) {
             $names[(string) $n] = ($names[(string) $n] ?? 0) + 1;

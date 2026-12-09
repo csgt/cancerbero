@@ -90,14 +90,16 @@ final class Verifier
         }
         $isHeaderRow = fn ($r) => $r->modulopermisoid === null || isset($hasKids[(int) $r->menuid]);
 
+        $canonical = $this->legacy->canonicalModulePermissions();
         $alive = [];
-        $isAlive = function (int $id) use (&$isAlive, &$alive, $rows, $names, $parentOf): bool {
+        $isAlive = function (int $id) use (&$isAlive, &$alive, $rows, $names, $canonical, $hasKids, $parentOf): bool {
             if (isset($alive[$id])) {
                 return $alive[$id];
             }
             $alive[$id] = false; // cycle guard
             $r = $rows[$id];
             $ok = ($r->modulopermisoid === null || isset($names[(int) $r->modulopermisoid]))
+                && ($r->modulopermisoid === null || isset($hasKids[$id]) || isset($canonical[(int) $r->modulopermisoid]))
                 && trim((string) $r->nombre) !== '';
             $p = $parentOf($r);
             if ($ok && $p !== null) {

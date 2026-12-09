@@ -65,7 +65,8 @@ final class Converter
     /**
      * Converts authmenu into menus (parent_route/route model). Delete-then-insert.
      * Leaf rows (no children) use 'module.permission'; every row WITH children is a header
-     * (even if it carried a module-permission) and gets a unique generated 'section.<slug>' key. Rows on dead (missing/soft-deleted) module-permissions (shadowed live duplicates resolve to their own name), rows without a
+     * (even if it carried a module-permission) and gets a unique generated 'section.<slug>' key. Rows on dead (missing/soft-deleted) module-permissions, leaf rows on a non-canonical (shadowed or duplicate)
+     * module-permission (5.5 never honoured those grants), rows without a
      * usable name, and every descendant of a skipped row are skipped (never promoted).
      * duplicate_routes lists routes shared by several menu rows (route is not unique).
      *
@@ -95,14 +96,18 @@ final class Converter
             }
         }
 
-        // Skip: dead module-permission, unusable name, missing parent, or skipped ancestor.
+        // Skip: dead module-permission, leaf on a non-canonical (shadowed/duplicate) module-permission
+        // (5.5 never honoured it), unusable name, missing parent, or skipped ancestor.
+        // Headers (rows with children) are never skipped for being non-canonical.
+        $canonical = $this->legacy->canonicalModulePermissions();
         $skipped = [];
-        $isSkipped = function (int $id) use (&$isSkipped, &$skipped, $rows, $canon): bool {
+        $isSkipped = function (int $id) use (&$isSkipped, &$skipped, $rows, $canon, $canonical, $children): bool {
             if (isset($skipped[$id])) {
                 return $skipped[$id];
             }
             $r = $rows[$id];
             $bad = ($r->modulopermisoid !== null && ! isset($canon[(int) $r->modulopermisoid]))
+                || ($r->modulopermisoid !== null && ! isset($children[$id]) && ! isset($canonical[(int) $r->modulopermisoid]))
                 || trim((string) $r->nombre) === ''
                 || ($r->padreid !== null && (! isset($rows[(int) $r->padreid]) || $isSkipped((int) $r->padreid)));
 
